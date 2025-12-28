@@ -1,0 +1,244 @@
+-- LUA XCN 1.3 - MOBILE PERFORMANCE TOOL (OTIMIZADO)
+-- FPS suave, GUI leve, otimização eficiente, sem lag no toggle
+
+local Players = game:GetService("Players")
+local Lighting = game:GetService("Lighting")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local player = Players.LocalPlayer
+
+local ativo = false
+local frameAlvoHz = 90
+local ultimoEstado = { Efeitos = {}, Sombras = nil, Particulas = {} }
+
+local CONFIG = {
+	RemoveParticles = true,
+	RemoveEffects = true,
+	RemoveShadows = true
+}
+
+-- Conexão do DescendantAdded (só liga quando necessário)
+local particleConnection
+
+-- Função para aplicar otimização (só uma vez)
+local function aplicarOtimizacao()
+	if not ativo then return end
+
+	-- Efeitos de iluminação (Blur, Bloom, etc)
+	if CONFIG.RemoveEffects then
+		ultimoEstado.Efeitos = {}
+		for _, v in ipairs(Lighting:GetChildren()) do
+			if v:IsA("PostEffect") then  -- Pega todos os post-effects de uma vez
+				ultimoEstado.Efeitos[v] = v.Enabled
+				v.Enabled = false
+			end
+		end
+	end
+
+	-- Sombras globais
+	if CONFIG.RemoveShadows then
+		ultimoEstado.Sombras = Lighting.GlobalShadows
+		Lighting.GlobalShadows = false
+	end
+
+	-- Partículas (varredura inicial única)
+	if CONFIG.RemoveParticles then
+		ultimoEstado.Particulas = {}
+		for _, obj in ipairs(workspace:GetDescendants()) do
+			if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Smoke") or obj:IsA("Fire") then
+				ultimoEstado.Particulas[obj] = obj.Enabled
+				obj.Enabled = false
+			end
+		end
+	end
+
+	-- Monitora novos objetos (só partículas)
+	if CONFIG.RemoveParticles and not particleConnection then
+		particleConnection = workspace.DescendantAdded:Connect(function(obj)
+			if not ativo then return end
+			if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Smoke") or obj:IsA("Fire") then
+				obj.Enabled = false
+			end
+		end)
+	end
+end
+
+-- Função para remover otimização
+local function removerOtimizacao()
+	-- Restaurar efeitos
+	if CONFIG.RemoveEffects then
+		for efeito, estado in pairs(ultimoEstado.Efeitos) do
+			if efeito and efeito.Parent then
+				efeito.Enabled = estado
+			end
+		end
+		ultimoEstado.Efeitos = {}
+	end
+
+	-- Restaurar sombras
+	if CONFIG.RemoveShadows and ultimoEstado.Sombras ~= nil then
+		Lighting.GlobalShadows = ultimoEstado.Sombras
+		ultimoEstado.Sombras = nil
+	end
+
+	-- Restaurar partículas
+	if CONFIG.RemoveParticles then
+		for particula, estado in pairs(ultimoEstado.Particulas) do
+			if particula and particula.Parent then
+				particula.Enabled = estado
+			end
+		end
+		ultimoEstado.Particulas = {}
+	end
+
+	-- Desconectar monitoramento
+	if particleConnection then
+		particleConnection:Disconnect()
+		particleConnection = nil
+	end
+end
+
+-- ===== GUI =====
+local gui = Instance.new("ScreenGui")
+gui.Name = "MobilePerfTool"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.Parent = player:WaitForChild("PlayerGui")
+
+local frame = Instance.new("Frame")
+frame.Size = UDim2.new(0, 180, 0, 50)
+frame.Position = UDim2.new(0, 20, 0, 20)
+frame.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+frame.BackgroundTransparency = 0.45
+frame.BorderSizePixel = 0
+frame.Parent = gui
+
+-- Cantos arredondados
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 8)
+corner.Parent = frame
+
+-- Sombra leve (opcional, mas bonito)
+local shadow = Instance.new("UIStroke")
+shadow.Transparency = 0.6
+shadow.Color = Color3.fromRGB(0, 0, 0)
+shadow.Parent = frame
+
+-- Label FPS
+local fpsLabel = Instance.new("TextLabel")
+fpsLabel.Size = UDim2.new(0.65, 0, 1, 0)
+fpsLabel.Position = UDim2.new(0, 10, 0, 0)
+fpsLabel.BackgroundTransparency = 1
+fpsLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+fpsLabel.Font = Enum.Font.Code
+fpsLabel.TextScaled = true
+fpsLabel.TextXAlignment = Enum.TextXAlignment.Left
+fpsLabel.Text = "FPS: 0,0 /s"
+fpsLabel.Parent = frame
+
+-- Botão toggle
+local button = Instance.new("TextButton")
+button.Size = UDim2.new(0.3, 0, 0.6, 0)
+button.Position = UDim2.new(0.65, 0, 0.2, 0)
+button.Text = "OFF"
+button.BackgroundColor3 = Color3.fromRGB(80, 30, 30)
+button.TextColor3 = Color3.fromRGB(255, 255, 255)
+button.Font = Enum.Font.Code
+button.TextScaled = true
+button.BorderSizePixel = 0
+button.Parent = frame
+
+local btnCorner = Instance.new("UICorner")
+btnCorner.CornerRadius = UDim.new(0, 6)
+btnCorner.Parent = button
+
+-- Arrastar a GUI
+local dragging, dragInput, mousePos, framePos
+frame.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+		dragging = true
+		mousePos = input.Position
+		framePos = frame.Position
+	end
+end)
+
+frame.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+		dragging = false
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement then
+		if dragging then
+			local delta = input.Position - mousePos
+			frame.Position = UDim2.new(0, math.clamp(framePos.X.Offset + delta.X, 0, gui.AbsoluteSize.X - frame.AbsoluteSize.X),
+				0, math.clamp(framePos.Y.Offset + delta.Y, 0, gui.AbsoluteSize.Y - frame.AbsoluteSize.Y))
+		end
+	end
+end)
+
+-- Atualiza botão visual
+local function atualizarBotao()
+	if ativo then
+		button.Text = "ON"
+		button.BackgroundColor3 = Color3.fromRGB(30, 80, 30)
+	else
+		button.Text = "OFF"
+		button.BackgroundColor3 = Color3.fromRGB(80, 30, 30)
+	end
+end
+
+-- Toggle
+button.MouseButton1Click:Connect(function()
+	ativo = not ativo
+	atualizarBotao()
+
+	if ativo then
+		aplicarOtimizacao()
+	else
+		removerOtimizacao()
+	end
+
+	print("Otimização: " .. (ativo and "LIGADA" or "DESLIGADA"))
+end)
+
+-- ===== FPS SUAVE =====
+local lastTime = os.clock()
+local frameTimes = {}
+local MAX_SAMPLES = 30
+
+RunService.RenderStepped:Connect(function()
+	local now = os.clock()
+	local delta = math.max(now - lastTime, 0.0001)
+	lastTime = now
+
+	table.insert(frameTimes, delta)
+	if #frameTimes > MAX_SAMPLES then
+		table.remove(frameTimes, 1)
+	end
+
+	local total = 0
+	for _, t in ipairs(frameTimes) do total += t end
+	local avgDelta = total / #frameTimes
+	local fps = 1 / avgDelta
+
+	-- Formatação com vírgula
+	local fpsText = string.format("FPS: %.1f /s", fps):gsub("%.", ",")
+	fpsLabel.Text = fpsText
+
+	-- Cor do texto
+	if fps >= frameAlvoHz * 0.9 then
+		fpsLabel.TextColor3 = Color3.fromRGB(100, 255, 100)
+	elseif fps >= frameAlvoHz * 0.7 then
+		fpsLabel.TextColor3 = Color3.fromRGB(255, 255, 100)
+	else
+		fpsLabel.TextColor3 = Color3.fromRGB(255, 100, 100)
+	end
+end)
+
+-- Inicialização
+atualizarBotao()
+print("LUA XCN 1.3 - Mobile Performance Tool (otimizado) loaded!")
+print("Meta: " .. frameAlvoHz .. " FPS")
